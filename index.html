@@ -248,9 +248,6 @@ canvas.sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-i
 .strip span.lab{font-family:var(--deco);font-size:22px;color:var(--mute);margin-right:6px}
 .av{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:15px;border:1px solid var(--line);color:var(--mute);transition:.3s}
 .av.in{background:var(--red);color:var(--paper);border-color:var(--gold);transform:scale(1.08)}
-.timer{height:6px;background:var(--line);border-radius:9px;overflow:hidden}
-.timer i{display:block;height:100%;background:var(--gold);transform-origin:left;transform:scaleX(1)}
-.timer.low i{background:var(--no)}
 </style>
 <section id="sQ" class="scr hide">
   <div class="qmeta"><span id="qRound"></span><span id="qNum"></span></div>
@@ -262,7 +259,31 @@ canvas.sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-i
   <p class="wallHint hide" id="wallHint">Tik op een antwoord om het goed of fout te keuren.</p>
   <div class="wall" id="wall"></div>
   <div class="strip" id="strip"></div>
-  <div class="timer" id="timer"><i id="timerBar"></i></div>
+</section>
+
+<!-- ======================= HOST: TUSSENSCHERM ======================= -->
+<style>
+#sLock{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px}
+.lkMeta{font-family:var(--deco);font-size:clamp(24px,2.4vw,34px);color:var(--leaf);margin:0}
+#lkTitle{font-size:clamp(48px,7vw,110px);font-style:italic;font-weight:800;animation:pop .8s cubic-bezier(.2,1.6,.4,1)}
+#lkSub{font-size:clamp(18px,2vw,26px);color:var(--ink);margin:0;max-width:40ch}
+#lkSub b{color:var(--red3)}
+.lkRow{display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(16px,2.2vw,32px);margin-top:26px;max-width:1200px}
+.lk{display:flex;flex-direction:column;align-items:center;gap:6px;animation:lkdrop .9s cubic-bezier(.2,1.5,.4,1) both}
+.lk i{width:clamp(58px,6vw,86px);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 32% 30%,rgba(255,255,255,.75) 0 10%,transparent 30%),var(--c);box-shadow:0 6px 18px rgba(0,0,0,.45),0 0 22px color-mix(in srgb,var(--c) 50%,transparent);display:grid;place-items:center;font-style:normal;font-weight:800;color:#fff;font-size:clamp(18px,2vw,26px);text-shadow:0 1px 4px rgba(0,0,0,.6);position:relative;animation:sway 2.6s ease-in-out infinite alternate}
+.lk i::before{content:"";position:absolute;left:50%;top:-8px;width:14px;height:9px;margin-left:-7px;border-radius:3px;background:var(--gold)}
+.lk b{font-size:clamp(15px,1.4vw,19px)}
+.lk em{font-style:normal;font-size:13px;font-weight:800;background:var(--gold);color:var(--pink);border-radius:999px;padding:0 9px}
+.lk.no{opacity:.35}
+.lk.no i{animation:none}
+@keyframes lkdrop{from{transform:translateY(-120px) scale(.4);opacity:0}}
+@keyframes sway{from{transform:rotate(-5deg)}to{transform:rotate(5deg)}}
+</style>
+<section id="sLock" class="scr hide">
+  <p class="lkMeta" id="lkMeta"></p>
+  <h2 id="lkTitle"></h2>
+  <p id="lkSub"></p>
+  <div class="lkRow" id="lkRow"></div>
 </section>
 
 <!-- ======================= HOST: FINALE ======================= -->
@@ -329,7 +350,6 @@ canvas.sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-i
   <button id="bNext" class="solid">Verder →</button>
   <button id="bHint" class="hide">Volgende hint</button>
   <button id="bPlay" class="hide">▶ Speel af</button>
-  <button id="bTimer" class="hide">Timer 30 s</button>
   <span class="sp"></span>
   <span id="conn"><i></i>Verbinden…</span>
   <button id="bFull">Volledig scherm</button>
@@ -662,7 +682,7 @@ const Host=(()=>{
 
   function build(){
     steps=[{ph:'lobby'},{ph:'over'}];
-    ROUNDS.forEach((r,ri)=>{steps.push({ph:'round',r,ri});r.qs.forEach((q,qi)=>{const k=r.id+'-'+qi;steps.push({ph:'q',r,ri,q,qi,k});steps.push({ph:'rev',r,ri,q,qi,k})})});
+    ROUNDS.forEach((r,ri)=>{steps.push({ph:'round',r,ri});r.qs.forEach((q,qi)=>{const k=r.id+'-'+qi;steps.push({ph:'q',r,ri,q,qi,k});steps.push({ph:'lock',r,ri,q,qi,k});steps.push({ph:'rev',r,ri,q,qi,k})})});
     steps.push({ph:'final'});
     H.pos=Math.min(H.pos,steps.length-1);
   }
@@ -734,7 +754,7 @@ const Host=(()=>{
   function push(){
     if(!room)return;const c=cur();const s={ph:c.ph,v:H.pos};
     if(c.r){s.rn=c.r.name;s.kind=c.r.kind;s.qn=(c.qi+1)+'/'+c.r.qs.length}
-    if(c.ph==='q'||c.ph==='rev'){
+    if(c.ph==='q'||c.ph==='rev'||c.ph==='lock'){
       s.k=c.k;s.st=H.step;s.in=INPUT[c.r.kind];s.lock=c.r.kind==='speed'?1:0;
       s.q=String(phoneQ(c)).slice(0,300);
       if(s.in==='mc')s.o=c.q.o;
@@ -748,23 +768,23 @@ const Host=(()=>{
   }
 
   /* ---------- schermen ---------- */
-  const SCR=['sLobby','sOver','sRound','sQ','sFinal'];
+  const SCR=['sLobby','sOver','sRound','sQ','sLock','sFinal'];
   function show(id){SCR.forEach(s=>$(s).classList.toggle('hide',s!==id))}
   function calHTML(){
     return `<div class="doors" role="img" aria-label="Adventskalender met de acht rondes">${ROUNDS.map((r,i)=>{const d=dayOf(i);return `<div class="door" style="animation-delay:${i*.06}s">${d}${d===24?'<span>kerstavond</span>':''}</div>`}).join('')}</div>`;
   }
   function render(dir){
-    build();const c=cur();stopTimer();
+    build();const c=cur();
     $('bPrev').disabled=H.pos===0;
     $('bHint').classList.toggle('hide',!(c.ph==='q'&&HINTLAB[c.r.kind]));
     if(c.r&&HINTLAB[c.r.kind])$('bHint').textContent=HINTLAB[c.r.kind];
     $('bPlay').classList.toggle('hide',!((c.ph==='q'||c.ph==='rev')&&c.r.kind==='melody'));
-    $('bTimer').classList.toggle('hide',c.ph!=='q');
-    $('bNext').textContent={lobby:'Naar de adventskalender →',over:'Open het eerste deurtje →',round:'Eerste vraag →',q:'Toon antwoord',rev:'Volgende →',final:'—'}[c.ph]||'Verder →';
+    $('bNext').textContent={lobby:'Naar de adventskalender →',over:'Open het eerste deurtje →',round:'Eerste vraag →',q:'Antwoorden binnen →',lock:'Toon antwoord',rev:'Volgende →',final:'—'}[c.ph]||'Verder →';
     if(c.ph==='rev'&&steps[H.pos+1]&&steps[H.pos+1].ph==='round')$('bNext').textContent='Volgend deurtje →';
     if(c.ph==='rev'&&steps[H.pos+1]&&steps[H.pos+1].ph==='final')$('bNext').textContent='Naar het laatste pakje →';
     $('bar').classList.toggle('hide',c.ph==='final');
     if(c.ph!=='q'&&c.ph!=='rev'){stopTones();question.key=null}
+    if(c.ph==='lock'){show('sLock');lockScreen(dir)}
     if(c.ph==='lobby'){show('sLobby');lobby()}
     if(c.ph==='over'){show('sOver');
       $('calBig').innerHTML=calHTML();
@@ -774,6 +794,19 @@ const Host=(()=>{
     if(c.ph==='final'){show('sFinal');finalReset()}
     save();push();
   }
+  const LKCOL=['#d8394c','#4fb87a','#e3b24b','#3f8fd1','#b06ad6','#f08a3c','#e86aa0','#8fd8a6'];
+  const everyone=k=>{const A=H.ans[k]||{};const ids=Object.keys(H.players).filter(p=>live.has(p));return ids.length>0&&ids.every(p=>A[p])};
+  function lockScreen(dir){
+    const c=cur(),A=H.ans[c.k]||{};
+    const ids=Object.keys(H.players).filter(p=>live.has(p)||A[p]).sort((a,b)=>H.players[a].t-H.players[b].t);
+    const all=ids.length>0&&ids.every(p=>A[p]);
+    $('lkMeta').textContent=`Deurtje ${dayOf(c.ri)} · ${c.r.name} · vraag ${c.qi+1} van ${c.r.qs.length}`;
+    $('lkTitle').textContent=all?'Iedereen heeft geantwoord!':'De antwoorden zijn binnen';
+    $('lkSub').innerHTML=c.r.kind==='speed'?'Wie gooide het snelst en het juist? Klik op <b>Toon antwoord</b>.':'Wie zit juist? Klik op <b>Toon antwoord</b>.';
+    $('lkRow').innerHTML=ids.map((p,i)=>`<div class="lk${A[p]?'':' no'}" style="--c:${LKCOL[i%LKCOL.length]};animation-delay:${i*.08}s"><i style="animation-delay:${-i*.4}s">${esc(initials(H.players[p].name))}</i><b>${esc(H.players[p].name)}</b>${H.jk[p]===c.k?'<em>×2 joker</em>':A[p]?'':'<em style="background:var(--line);color:var(--ink)">geen antwoord</em>'}</div>`).join('');
+    if(dir===1){bells();sky.burst(innerWidth*.3,innerHeight*.3,90);sky.burst(innerWidth*.7,innerHeight*.3,90)}
+  }
+  let autoKey=null;
   function door(c,dir){
     $('rHour').textContent=`Ronde ${c.ri+1} van ${ROUNDS.length} · deurtje ${dayOf(c.ri)}`;
     $('rTitle').textContent=c.r.name;$('rHow').textContent=c.r.how;
@@ -967,14 +1000,6 @@ const Host=(()=>{
     $('strip').innerHTML=`<span class="lab">${c.ph==='q'?`Geantwoord ${n}/${ids.length}`:''}</span>`+(c.ph==='q'?ids.map(p=>`<span class="av${A[p]?' in':''}" title="${esc(H.players[p].name)}">${esc(initials(H.players[p].name))}</span>`).join(''):'');
   }
 
-  /* ---------- timer ---------- */
-  function stopTimer(){clearInterval(timerId);timerId=null;$('timer').classList.remove('low');const b=$('timerBar');b.style.transition='none';b.style.transform='scaleX(1)';$('bTimer').textContent='Timer 30 s'}
-  $('bTimer').onclick=()=>{
-    if(timerId){stopTimer();return}
-    let left=30;const b=$('timerBar');b.style.transition='transform 1s linear';$('bTimer').textContent='Stop timer';
-    timerId=setInterval(()=>{left--;b.style.transform=`scaleX(${left/30})`;if(left<=5){$('timer').classList.add('low');beep(440,.08)}if(left<=0){clearInterval(timerId);timerId=null;bells();$('bTimer').textContent='Timer 30 s'}},1000);
-  };
-
   /* ---------- navigatie ---------- */
   function go(d){
     if(d>0&&H.pos>=steps.length-1)return;
@@ -995,7 +1020,7 @@ const Host=(()=>{
     if(mode!=='host'||!$('set').classList.contains('hide')||e.target.tagName==='INPUT')return;
     if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();if(cur().ph!=='final')go(1)}
     if(e.key==='ArrowLeft'){if(cur().ph!=='final')go(-1)}
-    if(e.key==='h')$('bHint').click();if(e.key==='t')$('bTimer').click();if(e.key==='p')$('bPlay').click();
+    if(e.key==='h')$('bHint').click();if(e.key==='p')$('bPlay').click();
   });
 
   /* ---------- spelers ---------- */
@@ -1020,6 +1045,7 @@ const Host=(()=>{
     const changed=nl.size!==live.size||[...nl].some(x=>!live.has(x));live=nl;
     if(dirty)save();
     if(dirty||changed){if(c.ph==='lobby')lobby();if(c.ph==='q')strip()}
+    if(c.ph==='q'&&autoKey!==c.k&&everyone(c.k)){autoKey=c.k;setTimeout(()=>{if(cur().k===c.k&&cur().ph==='q')go(1)},1200)}
     if(ch.joined&&ch.joined.length)push();
   }
 
@@ -1131,6 +1157,7 @@ const Player=(()=>{
       $('pWaitTxt').textContent=!s?'Je bent ingecheckt. Wachten op het grote scherm…':s.ph==='round'?`Er gaat een deurtje open: ${s.rn}. Kijk naar het scherm!`:'Je bent ingecheckt. Kijk naar het grote scherm, de quiz begint zo.';
       $('pRename').classList.toggle('hide',!!s&&s.ph!=='lobby');return;
     }
+    if(s.ph==='lock'){view('pWait');$('pWaitTxt').textContent='De antwoorden zijn binnen! Kijk naar het grote scherm, het antwoord komt zo.';$('pRename').classList.add('hide');return}
     if(s.ph==='final'){view('pWait');$('pWaitTxt').textContent='Kijk naar het grote scherm: het laatste pakje gaat open!';$('pRename').classList.add('hide');return}
     if(s.ph==='q'){
       const fresh=force||lastK!==s.k||lastPh!=='q';
