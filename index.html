@@ -415,6 +415,8 @@ canvas.sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-i
 .sw.on{border-color:#fff;transform:scale(1.08);box-shadow:0 0 0 3px var(--gold),0 4px 14px rgba(0,0,0,.5)}
 .pball{position:absolute;right:18px;top:50%;width:40px;height:40px;margin-top:-20px;border-radius:50%;background:radial-gradient(circle at 32% 30%,rgba(255,255,255,.8) 0 9%,transparent 28%),var(--c,#d8394c);box-shadow:0 3px 8px rgba(0,0,0,.35)}
 .ptk{padding-right:70px!important}
+.conn{margin:0!important;font-weight:700;font-size:15px;color:var(--red3)!important}
+.conn.ok{color:var(--leaf)!important}
 .mine{background:rgba(15,42,27,.85);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
 .mine small{display:block;color:var(--mute);font-size:14px}
 .mine b{font-family:var(--disp);font-size:22px;overflow-wrap:anywhere}
@@ -436,7 +438,7 @@ canvas.sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-i
   <section class="pv" id="pJoin">
     <h2>Check <em>in</em></h2>
     <p>Hoe heet je? Je naam komt op een kerstbal in de boom op het grote scherm.</p>
-    <input id="pCode" class="hide" maxlength="4" placeholder="Speelcode (4 letters)" autocomplete="off" autocapitalize="characters" aria-label="Speelcode" style="text-transform:uppercase;letter-spacing:.2em">
+    <input id="pCode" class="hide" maxlength="4" placeholder="Speelcode (staat op het grote scherm)" autocomplete="off" autocapitalize="characters" aria-label="Speelcode" style="text-transform:uppercase;letter-spacing:.2em">
     <input id="pName" maxlength="20" placeholder="Je naam" autocomplete="nickname" aria-label="Je naam">
     <p id="pColHint" class="colhint">Kies de kleur van je kerstbal:</p>
     <div class="cols" id="pCols" role="radiogroup" aria-label="Kleur van je kerstbal"></div>
@@ -446,6 +448,7 @@ canvas.sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-i
   <section class="pv hide" id="pWait">
     <div class="ptk"><i class="pball" id="pBall"></i><small>Jouw kerstbal · Kerst 2026</small><b id="pMe"></b></div>
     <div class="mine hide" id="pMine1"></div>
+    <p class="conn" id="pConn"></p>
     <p id="pWaitTxt">Je bent ingecheckt. Kijk naar het grote scherm, de quiz begint zo.</p>
     <button id="pRename">Naam wijzigen</button>
   </section>
@@ -1214,7 +1217,7 @@ const Host=(()=>{
   const HCODE=(()=>{if(IN_CLAUDE)return null;let c=null;try{c=localStorage.getItem('lp-code')}catch(e){}if(!codeOk(c)){c=Array.from({length:4},()=>LET[Math.floor(Math.random()*LET.length)]).join('');try{localStorage.setItem('lp-code',c)}catch(e){}}return c})();
   function setupJoin(){
     if(IN_CLAUDE)return;
-    const base=location.href.split('#')[0],url=base+'#speel-'+HCODE;
+    const base=location.origin+location.pathname,url=base+'#speel-'+HCODE;
     $('joinBox').classList.remove('hide');$('sLobby').classList.add('peer');$('codeTxt').textContent=HCODE;
     $('joinUrl').textContent=base.replace(/^https?:\/\//,'');
     $('howTxt').innerHTML='Scan de QR-code met je telefoon, of surf naar het adres en vul de <b>speelcode</b> in. Daarna hangt je kerstbal in de boom.';
@@ -1278,7 +1281,7 @@ const Player=(()=>{
   }
   function draw(force){
     if(!me.name||(!IN_CLAUDE&&!codeOk(code))){drawCols();view('pJoin');return}
-    $('pMe').textContent=me.name;$('pBall').style.setProperty('--c',me.col||'#d8394c');
+    connUI();$('pMe').textContent=me.name;$('pBall').style.setProperty('--c',me.col||'#d8394c');
     $('pMine1').classList.add('hide');
     if(!s||s.ph==='lobby'||s.ph==='over'||s.ph==='round'){
       view('pWait');
@@ -1366,6 +1369,7 @@ const Player=(()=>{
     const hosts=ch.peers.filter(p=>p.presence&&p.presence.role==='host'&&p.presence.s&&!p.sameTab);
     if(!hosts.length)return;
     hosts.sort((a,b)=>b.updatedAt-a.updatedAt);
+    if(!linked){linked=true;connUI()}
     const ns=hosts[0].presence.s;if(ns===s)return;
     if(s&&ns&&JSON.stringify(ns)===JSON.stringify(s))return;
     const before=s&&s.k;s=ns;
@@ -1373,12 +1377,18 @@ const Player=(()=>{
     draw(false);
     lastK=s.k;lastPh=s.ph;lastV=s.v;
   }
+  let linked=false;
+  function connUI(){
+    const el=$('pConn');if(!el)return;
+    el.className='conn'+(linked?' ok':'');
+    el.textContent=linked?'✓ Verbonden met het quizscherm':IN_CLAUDE?'Verbinden met het quizscherm…':`Verbinden met speelcode ${code}…`;
+  }
   function connect(){
-    if(started)return;if(!IN_CLAUDE&&!codeOk(code))return;started=true;
+    if(started)return;if(!IN_CLAUDE&&!codeOk(code))return;started=true;connUI();
     getRoom('player',code).then(r=>{room=r;
       if(!r){view('pNo');return}
       r.onPeers(onPeers,()=>view('pNo'));
-      r.onConnection(on=>{if(on)announce()},()=>view('pNo'));
+      r.onConnection(on=>{if(on)announce();else{linked=false;connUI()}},()=>view('pNo'));
       announce();
       /* antwoord opnieuw sturen tot het grote scherm het bevestigt; anders elke 6 s een teken van leven */
       setInterval(()=>{
@@ -1392,7 +1402,7 @@ const Player=(()=>{
     if(!pickCol)pickCol=null;drawCols();
     if(!IN_CLAUDE){
       $('pNoTxt').textContent='Je telefoon kan het quizscherm niet bereiken. Controleer of de quiz open staat op de computer en of de speelcode klopt. Je telefoon blijft het opnieuw proberen.';
-      if(codeOk(code)){me.code=code;save()}else{$('pCode').classList.remove('hide');$('pCode').value=me.code||''}
+      if(codeOk(code)){me.code=code;save()}else{$('pCode').classList.remove('hide');$('pCode').value=''}
     }
     if(me.name&&!me.col){draw(true);drawCols();view('pJoin')}else draw(true);
     if(me.name)connect();
