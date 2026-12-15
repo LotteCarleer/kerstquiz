@@ -598,9 +598,8 @@ const sky=Sky($('sky'),{v:0});
 /* ================= ROOM ================= */
 let room=null;
 /* Binnen Claude: de room-functie van het artifact.
-   Elders (GitHub Pages, eigen website): rechtstreekse verbinding tussen telefoon en computer via PeerJS. */
+   Elders (GitHub Pages, Vercel, eigen website): via een publieke MQTT-server, zie mqttRoom. */
 const IN_CLAUDE=!!(window.claude&&window.claude.use);
-const PEERJS='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
 const QRJS='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PFX='het-laatste-pakje-2026-';
 const LET='ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -609,78 +608,56 @@ const scripts={};
 function loadScript(src){return scripts[src]||(scripts[src]=new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>{delete scripts[src];rej(new Error('laden mislukt'))};document.head.appendChild(s)}))}
 function getRoom(role,code){
   if(IN_CLAUDE)return window.claude.use('room').catch(()=>null);
-  return loadScript(PEERJS).then(()=>peerRoom(role,code)).catch(()=>null);
+  return (window.mqtt?Promise.resolve():loadScript(MQTTJS)).then(()=>mqttRoom(role,code)).catch(()=>null);
 }
-function peerRoom(role,code){
+/* Verbinding buiten Claude: grote scherm en telefoons wisselen berichten uit via een publieke MQTT-server
+   (beveiligde websocket, werkt op vrijwel elk netwerk). Het grote scherm zit op twee servers tegelijk;
+   een telefoon die 10 s niets hoort, probeert de volgende server. */
+const MQTTJS='https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
+const BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+function mqttRoom(role,code){
+  const base='hetlaatstepakje/kerst2026/'+code;
   let me=null,online=false,connCb=null,connErr=null,peersCb=null;
   const fire=v=>{if(v!==online){online=v;connCb&&connCb(v)}};
-  let send=()=>{};
+  const opts=()=>({clientId:'lp_'+Math.random().toString(16).slice(2,12),keepalive:20,reconnectPeriod:2000,connectTimeout:8000,clean:true});
+  let pub=()=>{};
   const api={
-    presence(p){me=p;send({t:'p',p,u:Date.now()});return Promise.resolve()},
+    presence(p){me=p;pub();return Promise.resolve()},
     onConnection(cb,err){connCb=cb;connErr=err;cb(online)},
     onPeers(cb){peersCb=cb}
   };
-  const GRACE=25000,SILENT=30000;
+  const parse=m=>{try{const d=JSON.parse(typeof m==='string'?m:m.toString());return d&&d.p&&typeof d.p==='object'?d:null}catch(e){return null}};
   if(role==='host'){
-    /* per telefoon één item; een herverbinding vervangt het oude, en een kort wegvallen telt pas na 25 s */
-    const conns=new Map();let peer=null,tries=0;
-    const alive=x=>x.presence&&(!x.closed||Date.now()-x.closed<GRACE)&&Date.now()-x.u<SILENT;
-    const emit=joined=>{peersCb&&peersCb({peers:[...conns.values()].filter(alive).map(x=>({presence:x.presence,updatedAt:x.u,sameTab:false})),joined})};
-    send=msg=>{for(const x of conns.values())if(x.conn.open){try{x.conn.send(msg)}catch(e){}}};
-    const open=()=>{
-      peer=new Peer(PFX+code);
-      peer.on('open',()=>{tries=0;fire(true)});
-      peer.on('connection',c=>{
-        const old=conns.get(c.peer);
-        const x={conn:c,presence:old?old.presence:null,u:Date.now(),closed:old?old.closed:0};
-        conns.set(c.peer,x);
-        c.on('open',()=>{x.closed=0;x.u=Date.now();if(me){try{c.send({t:'p',p:me,u:Date.now()})}catch(e){}}});
-        c.on('data',d=>{
-          if(conns.get(c.peer)!==x)return;
-          x.u=Date.now();x.closed=0;
-          if(d&&d.t==='p'&&d.p&&typeof d.p==='object'){const first=!x.presence;x.presence=d.p;emit(first?[c.peer]:[])}
-        });
-        const gone=()=>{if(conns.get(c.peer)!==x||x.closed)return;x.closed=Date.now();setTimeout(()=>{if(conns.get(c.peer)===x&&x.closed){conns.delete(c.peer);emit([])}},GRACE+500)};
-        c.on('close',gone);c.on('error',gone);
-      });
-      peer.on('disconnected',()=>{fire(false);setTimeout(()=>{try{if(!peer.destroyed)peer.reconnect()}catch(e){}},1500)});
-      peer.on('error',e=>{
-        if(e.type==='unavailable-id'&&tries++<20){try{peer.destroy()}catch(_){}setTimeout(open,3000)}
-        else if(['network','server-error','socket-error','socket-closed'].includes(e.type))fire(false);
-      });
-    };
-    open();
-    /* hartslag: elke 3 s de stand naar alle telefoons, en wie al lang zwijgt valt af */
-    setInterval(()=>{if(me)send({t:'p',p:me,u:Date.now()});emit([])},3000);
-  }else{
-    const peer=new Peer();let conn=null,timer=null,fails=0,ever=false,lastHost=0,connStart=0;
-    send=msg=>{if(conn&&conn.open){try{conn.send(msg)}catch(e){}}};
-    const retry=(ms=1500)=>{clearTimeout(timer);timer=setTimeout(connect,ms)};
-    function connect(){
-      clearTimeout(timer);
-      if(peer.destroyed)return;
-      if(peer.disconnected){try{peer.reconnect()}catch(e){}return}
-      if(!peer.open)return;
-      const prev=conn;connStart=Date.now();
-      const c=conn=peer.connect(PFX+code,{reliable:true});
-      if(prev){try{prev.close()}catch(e){}}
-      c.on('open',()=>{if(c!==conn)return;fails=0;ever=true;lastHost=Date.now();fire(true);if(me)send({t:'p',p:me,u:Date.now()})});
-      c.on('data',d=>{if(c!==conn)return;lastHost=Date.now();fire(true);if(d&&d.t==='p'&&d.p&&typeof d.p==='object')peersCb&&peersCb({peers:[{presence:d.p,updatedAt:Date.now(),sameTab:false}],joined:[]})});
-      const lost=()=>{if(c!==conn)return;fire(false);retry()};
-      c.on('close',lost);c.on('error',lost);
-    }
-    peer.on('open',connect);
-    peer.on('disconnected',()=>{fire(false);setTimeout(()=>{try{if(!peer.destroyed)peer.reconnect()}catch(e){}},1500)});
-    peer.on('error',e=>{
-      if(e.type==='peer-unavailable'){fails++;if(fails===3&&!ever&&connErr)connErr(e);retry(2500)}
-      else if(['network','server-error','socket-error','socket-closed'].includes(e.type)){fire(false);retry(2500)}
+    const players=new Map();
+    const emit=j=>{const now=Date.now();peersCb&&peersCb({peers:[...players.values()].filter(x=>now-x.u<15000).map(x=>({presence:x.presence,updatedAt:x.u,sameTab:false})),joined:j})};
+    const pub1=c=>{if(me&&c.connected)c.publish(base+'/host',JSON.stringify({p:me,u:Date.now()}),{qos:0,retain:true})};
+    const clients=BROKERS.map(url=>{
+      const c=mqtt.connect(url,opts());
+      c.on('connect',()=>{c.subscribe(base+'/p/+',{qos:0});fire(true);pub1(c)});
+      const upd=()=>fire(clients.some(x=>x.connected));
+      c.on('close',upd);c.on('offline',upd);c.on('error',()=>{});
+      c.on('message',(t,m)=>{const d=parse(m);if(!d||typeof d.p.pid!=='string')return;const old=players.get(d.p.pid),first=!old||Date.now()-old.u>15000;players.set(d.p.pid,{presence:d.p,u:Date.now()});emit(first?[d.p.pid]:[])});
+      return c;
     });
-    /* hartslag: telefoon stuurt zijn stand elke 3 s; hoort hij 10 s niets van het grote scherm, dan verbindt hij opnieuw */
+    pub=()=>clients.forEach(pub1);
+    setInterval(()=>{pub();emit([])},3000);
+  }else{
+    let bi=0,c=null,lastHost=0,since=Date.now(),fails=0;
+    pub=()=>{if(me&&c&&c.connected)c.publish(base+'/p/'+String(me.pid||'x').replace(/[^A-Za-z0-9_-]/g,''),JSON.stringify({p:me,u:Date.now()}),{qos:0})};
+    function start(){
+      if(c){try{c.end(true)}catch(e){}}
+      since=Date.now();
+      const cc=c=mqtt.connect(BROKERS[bi],opts());
+      cc.on('connect',()=>{if(cc!==c)return;cc.subscribe(base+'/host',{qos:0});pub()});
+      cc.on('message',(t,m)=>{if(cc!==c)return;const d=parse(m);if(!d)return;lastHost=Date.now();fails=0;fire(true);peersCb&&peersCb({peers:[{presence:d.p,updatedAt:Date.now(),sameTab:false}],joined:[]})});
+      cc.on('error',()=>{});
+    }
+    start();
     setInterval(()=>{
-      if(conn&&conn.open){if(me)send({t:'p',p:me,u:Date.now()});if(Date.now()-lastHost>10000){fire(false);connect()}}
-      else if(!conn||Date.now()-connStart>8000)connect();
+      pub();
+      if(Date.now()-Math.max(lastHost,since)>10000){fire(false);fails++;if(fails===4&&connErr)connErr();bi=(bi+1)%BROKERS.length;start()}
     },3000);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!(conn&&conn.open&&Date.now()-lastHost<5000))connect()});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastHost>6000)start()});
   }
   return api;
 }
